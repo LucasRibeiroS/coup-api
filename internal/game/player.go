@@ -4,6 +4,7 @@ import (
 	"coup-backend/internal/shared"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 
 	"github.com/gofiber/contrib/websocket"
@@ -15,8 +16,8 @@ type Player struct {
 	ID           string
 	Name         string
 	Game         *Game
-	Hand         []shared.Character `json:"hand"`     // Cartas na mão
-	Revealed     []shared.Character `json:"revealed"` // Cartas "mortas"
+	Hand         []shared.Character
+	Revealed     []shared.Character
 	Coins        int
 	Alive        bool
 	WsConn       *websocket.Conn
@@ -38,7 +39,7 @@ func NewPlayer(name string, game *Game, conn *websocket.Conn) *Player {
 
 	player := &Player{
 		ID:           id,
-		Name:         name + id[:4],
+		Name:         name + "-" + id[:4],
 		Game:         game,
 		Coins:        shared.StartingCoins,
 		Hand:         []shared.Character{},
@@ -73,7 +74,7 @@ func (p *Player) LoseInfluence(card shared.Character) (shared.Character, error) 
 	for i, c := range p.Hand {
 		if c == card {
 			// Remove from hand
-			p.Hand = append(p.Hand[:i], p.Hand[i+1:]...)
+			p.Hand = slices.Delete(p.Hand, i, i+1)
 			// Add to revealed
 			p.Revealed = append(p.Revealed, card)
 

@@ -42,7 +42,7 @@ func Start() {
 
 	// WebSocket to upgrade connection for real-time communication
 	// This also creates a new Player and adds it to the Game
-	app.Get("/ws/:gameId", websocket.New(func(c *websocket.Conn) {
+	app.Get("/games/:gameId/lobby", websocket.New(func(c *websocket.Conn) {
 		username := c.Query("username")
 		if username == "" {
 			log.Printf("Error: username not provided")
