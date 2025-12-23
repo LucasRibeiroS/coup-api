@@ -19,6 +19,14 @@ type Game struct {
 	Mutex              sync.Mutex
 }
 
+type PublicGame struct {
+	ID              string           `json:"id"`
+	Phase           shared.GamePhase `json:"phase"`
+	Players         []PublicPlayer   `json:"players"`
+	CurrentPlayerId string           `json:"current_player_id"`
+	DeckSize        int              `json:"deck_size"`
+}
+
 func NewGame(id string) *Game {
 	return &Game{
 		ID:                 id,
@@ -132,6 +140,78 @@ func (g *Game) exchangeCard(oldCard shared.Character) (shared.Character, error) 
 	return newCard, nil
 }
 
+func (g *Game) advanceTurnAndPhase() {
+	if g.Phase == shared.PhaseAction {
+		g.Phase = shared.PhaseReaction
+		g.CurrentPlayerIndex = (g.CurrentPlayerIndex + 1) % len(g.PlayersOrder)
+	} else if g.Phase == shared.PhaseReaction {
+		g.Phase = shared.PhaseAction
+	}
+}
+
+/**
+ * Characters actions and effects
+ */
+func (g *Game) PerformCharacterAction(character shared.Character, playerID string, targetID *string) error {
+	if g.CurrentPlayerIndex >= len(g.PlayersOrder) {
+		return fmt.Errorf("Invalid game state: current player index out of bounds")
+	}
+	if g.PlayersOrder[g.CurrentPlayerIndex] != playerID {
+		return fmt.Errorf("It's not your turn to act")
+	}
+
+	if g.Phase != shared.PhaseAction {
+		return fmt.Errorf("Actions can only be performed during the action phase")
+	}
+
+	switch character {
+	case shared.CardDuke:
+		return g.Tax(playerID)
+	case shared.CardAssassin:
+		// TargetID should be provided in a real implementation
+		return fmt.Errorf("Assassinate action requires a target")
+	case shared.CardCaptain:
+		// TargetID should be provided in a real implementation
+		return fmt.Errorf("Steal action requires a target")
+	case shared.CardAmbassador:
+		return g.Exchange(playerID)
+	default:
+		return fmt.Errorf("Invalid character action: %s", character)
+	}
+}
+
+func (g *Game) ResolveCharacterAction(playerID string, character shared.Character, success bool) error {
+	return nil
+}
+
+func (g *Game) ChallengeCharacterAction(challengerID string, challengedID string, character shared.Character) error {
+	return nil
+}
+
+func (g *Game) BlockCharacterAction(blockerID string, character shared.Character) error {
+	return nil
+}
+
+/**
+ * Invidual cards effects (tax, assassinate, steal, etc.)
+ */
+func (g *Game) Tax(playerID string) error {
+	g.Players[playerID].AddCoins(3)
+	return nil
+}
+
+func (g *Game) Assassinate(playerID string, targetID string) error {
+	return nil
+}
+
+func (g *Game) Steal(playerID string, targetID string) error {
+	return nil
+}
+
+func (g *Game) Exchange(playerID string) error {
+	return nil
+}
+
 /**
  * Game message handling and state broadcasting
  */
@@ -143,21 +223,30 @@ func (g *Game) HandleMessageFromClient(playerID string, msg shared.Message) {
 	// Handle different message types and update game state accordingly
 	switch msg.Type {
 	case shared.MessageTypeActionPrompt:
-		if g.PlayersOrder[g.CurrentPlayerIndex] != playerID {
+		// Direct type assertion and conversion
+		payloadMap, ok := msg.Payload.(map[string]interface{})
+		if !ok {
 			g.Players[playerID].MessagesChan <- shared.Message{
 				Type:    shared.MessageTypeError,
-				Payload: "It's not your turn to act",
+				Payload: "Invalid action payload",
 			}
 			return
 		}
 
-		if g.Phase != shared.PhaseAction {
+		characterStr, _ := payloadMap["character"].(string)
+		character := shared.Character(characterStr)
+		targetID, _ := payloadMap["target_player_id"].(*string)
+
+		err := g.PerformCharacterAction(character, playerID, targetID)
+		if err != nil {
 			g.Players[playerID].MessagesChan <- shared.Message{
 				Type:    shared.MessageTypeError,
-				Payload: "Actions can only be performed during the action phase",
+				Payload: err.Error(),
 			}
 			return
 		}
+
+		g.advanceTurnAndPhase()
 
 	case shared.MessageTypeReactionPrompt:
 		if g.Phase != shared.PhaseReaction {
@@ -184,11 +273,11 @@ func (g *Game) HandleMessageFromClient(playerID string, msg shared.Message) {
 }
 
 func (g *Game) broadcastGameState() {
-	publicPlayers := make([]*PublicPlayer, 0, len(g.Players))
+	publicPlayers := make([]PublicPlayer, 0, len(g.Players))
 
 	for _, player := range g.Players {
 		player.Mutex.Lock()
-		publicPlayers = append(publicPlayers, &PublicPlayer{
+		publicPlayers = append(publicPlayers, PublicPlayer{
 			ID:       player.ID,
 			Name:     player.Name,
 			Revealed: player.Revealed,
@@ -200,8 +289,14 @@ func (g *Game) broadcastGameState() {
 
 	for _, player := range g.Players {
 		player.MessagesChan <- shared.Message{
-			Type:    shared.MessageTypeGameState,
-			Payload: publicPlayers,
+			Type: shared.MessageTypeGameState,
+			Payload: PublicGame{
+				ID:              g.ID,
+				Phase:           g.Phase,
+				CurrentPlayerId: g.PlayersOrder[g.CurrentPlayerIndex],
+				Players:         publicPlayers,
+				DeckSize:        len(g.Deck),
+			},
 		}
 	}
 }
